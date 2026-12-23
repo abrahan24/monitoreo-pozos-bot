@@ -4,6 +4,7 @@ import logging
 
 from bs4 import BeautifulSoup
 from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeoutError
+from telegram.error import Forbidden
 from telegram.ext import Application
 
 from config import (
@@ -197,8 +198,10 @@ class Monitor:
                     text=mensaje,
                     parse_mode="HTML",
                 )
+            except Forbidden as e:
+                logger.warning("No se pudo enviar a chat_id=%s (bot bloqueado o sin permisos): %s", chat, e)
             except Exception as e:
-                logger.exception("Error Telegram: %s", e)
+                logger.error("Error Telegram enviando a chat_id=%s: %s", chat, e)
 
     async def procesar_alertas(self, app: Application, info: dict, anterior):
         nombre = info["nombre"]

@@ -5,6 +5,7 @@ from html import escape
 
 from bs4 import BeautifulSoup
 from playwright.async_api import async_playwright
+from telegram.error import Forbidden
 from telegram.ext import Application
 
 from config import (
@@ -302,8 +303,10 @@ class Telemetria365Monitor:
                     text=mensaje,
                     parse_mode="HTML",
                 )
-            except Exception:
-                pass
+            except Forbidden as e:
+                logger.warning("Telemetria365: no se pudo enviar a chat_id=%s (bot bloqueado o sin permisos): %s", chat, e)
+            except Exception as e:
+                logger.error("Telemetria365: error Telegram enviando a chat_id=%s: %s", chat, e)
 
     def _estado_caudal(self, caudal: float) -> tuple[str, str]:
         if caudal <= 0:
