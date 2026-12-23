@@ -4,8 +4,9 @@ import logging
 from telegram.ext import Application
 from telegram.request import HTTPXRequest
 
-from config import TOKEN, TELEGRAM_ALERT_CHAT_ID
+from config import TOKEN, TELEGRAM_ALERT_CHAT_ID, T365_USERNAME, T365_PASSWORD
 from core.monitor import Monitor
+from core.telemetria365 import Telemetria365Monitor
 from core.agroclima import ejecutar_cierre_con_mensaje
 from bot.commands import error_handler
 from bot.handlers import registrar_handlers
@@ -59,6 +60,7 @@ def main():
         raise ValueError("Falta la variable de entorno TELEGRAM_TOKEN.")
 
     monitor = Monitor()
+    monitor_t365 = Telemetria365Monitor()
 
     request = HTTPXRequest(
         connect_timeout=30.0,
@@ -76,12 +78,23 @@ def main():
     )
 
     app.bot_data["monitor"] = monitor
+    app.bot_data["monitor_t365"] = monitor_t365
     registrar_handlers(app)
     app.add_error_handler(error_handler)
 
     async def post_init(application: Application):
         await monitor.iniciar()
         asyncio.create_task(monitor.loop(application))
+
+        if T365_USERNAME and T365_PASSWORD:
+            try:
+                await monitor_t365.iniciar()
+                asyncio.create_task(monitor_t365.loop(application))
+                logger.info("Monitoreo Telemetria365 iniciado correctamente.")
+            except Exception:
+                logger.exception("No se pudo iniciar Telemetria365; el bot seguirá con los pozos.")
+        else:
+            logger.warning("Telemetria365 no inició porque faltan credenciales T365_USERNAME o T365_PASSWORD.")
 
         # Revisión al iniciar el bot
         await tarea_revision_cierre(application)

@@ -7,6 +7,7 @@ from telegram.ext import ContextTypes
 
 from config import ADMIN_ID
 from core.monitor import Monitor
+from core.telemetria365 import Telemetria365Monitor
 from core.utils import ahora, ahora_dt, estado_caudal
 
 
@@ -114,6 +115,45 @@ async def cmd_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message:
         return
     await update.message.reply_text(f"Tu chat ID es: {update.effective_chat.id}")
+
+
+async def cmd_bomba(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message:
+        return
+
+    monitor: Telemetria365Monitor | None = context.application.bot_data.get("monitor_t365")
+    if not monitor:
+        await update.message.reply_text("Telemetria365 aún no está configurado en este bot.")
+        return
+
+    await update.message.reply_text(monitor.resumen_actual(), parse_mode="HTML")
+
+
+async def cmd_comandos(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message:
+        return
+
+    mensaje = (
+        "<b>📚 Comandos disponibles</b>\n\n"
+        "<b>/caudales</b>\n"
+        "Muestra el estado actual de los pozos y sus caudales.\n\n"
+        "<b>/status</b>\n"
+        "Entrega el estado general del bot y del navegador de monitoreo.\n\n"
+        "<b>/riego</b>\n"
+        "Calcula el riego semanal para un sector específico.\n\n"
+        "<b>/riego_general</b>\n"
+        "Calcula el riego semanal para todos los sectores.\n\n"
+        "<b>/cancelar</b>\n"
+        "Cancela una conversación activa de cálculo de riego.\n\n"
+        "<b>/id</b>\n"
+        "Muestra tu chat ID.\n\n"
+        "<b>/bomba</b>\n"
+        "Muestra el estado actual de la bomba configurada en Telemetria365.\n\n"
+        "<b>/restart</b>\n"
+        "Reinicia el navegador de monitoreo. Solo administrador.\n"
+    )
+
+    await update.message.reply_text(mensaje, parse_mode="HTML")
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:

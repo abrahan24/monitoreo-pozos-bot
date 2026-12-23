@@ -3,3 +3,4 @@ playwright==1.42.0
 requests==2.32.3
 beautifulsoup4==4.12.3
 pytz==2025.2
+PySocks==1.7.1
