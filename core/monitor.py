@@ -41,6 +41,7 @@ class Monitor:
         self.fallos_consecutivos = 0
         self.max_fallos = 3
         self.lock_reinicio = asyncio.Lock()
+        self._recien_logueado = False
 
     async def cerrar_recursos(self):
         if self.context:
@@ -100,10 +101,56 @@ class Monitor:
         await self.page.fill("input[placeholder='Contraseña']", PASSWORD)
         await self.page.click("#loading")
         await self.page.wait_for_timeout(5000)
+        self._recien_logueado = "lemsense" in self.page.url.lower()
         logger.info("Login completado (url=%s)", self.page.url)
 
-    async def obtener_datos(self) -> dict:
-        await self.page.goto(PANEL_URL, timeout=60000)
+    async def _reanudar_si_en_pausa(self) -> bool:
+        try:
+            body_text = (await self.page.inner_text("body")).lower()
+        except Exception:
+            return False
+
+        if "plataforma esta en pausa" not in body_text and "plataforma está en pausa" not in body_text:
+            return False
+
+        boton = self.page.locator(
+            'button:has-text("Continuar"), a:has-text("Continuar"), input[value*="Continuar" i]'
+        ).first
+        if await boton.count() == 0:
+            logger.warning("Pantalla de pausa detectada, pero no se encontró el botón 'Continuar'.")
+            return False
+
+        logger.warning("Pantalla de pausa detectada en LemSense; presionando 'Continuar'...")
+        await boton.click()
+        try:
+            await self.page.wait_for_load_state("domcontentloaded", timeout=30000)
+        except PlaywrightTimeoutError:
+            pass
+        return True
+
+    async def _esperar_elementos_pozos(self):
+        try:
+            await self.page.wait_for_selector(
+                "#insidethepopup_alerta .col-lg-2",
+                timeout=5000,
+                state="attached",
+            )
+            return
+        except PlaywrightTimeoutError:
+            pass
+
+        if await self._reanudar_si_en_pausa():
+            try:
+                await self.page.wait_for_selector(
+                    "#insidethepopup_alerta .col-lg-2",
+                    timeout=20000,
+                    state="attached",
+                )
+                return
+            except PlaywrightTimeoutError:
+                await self.page.wait_for_timeout(3000)
+                return
+
         try:
             await self.page.wait_for_selector(
                 "#insidethepopup_alerta .col-lg-2",
@@ -113,18 +160,21 @@ class Monitor:
         except PlaywrightTimeoutError:
             await self.page.wait_for_timeout(3000)
 
+    async def obtener_datos(self) -> dict:
+        if self._recien_logueado and "lemsense" in self.page.url.lower():
+            self._recien_logueado = False
+        else:
+            await self.page.goto(PANEL_URL, timeout=60000)
+
+        await self._esperar_elementos_pozos()
+
         if "login" in self.page.url.lower():
             logger.warning("Sesión expirada (url=%s). Reintentando login...", self.page.url)
             await self.login()
-            await self.page.goto(PANEL_URL, timeout=60000)
-            try:
-                await self.page.wait_for_selector(
-                    "#insidethepopup_alerta .col-lg-2",
-                    timeout=15000,
-                    state="attached",
-                )
-            except PlaywrightTimeoutError:
-                await self.page.wait_for_timeout(3000)
+            if not (self._recien_logueado and "lemsense" in self.page.url.lower()):
+                await self.page.goto(PANEL_URL, timeout=60000)
+            self._recien_logueado = False
+            await self._esperar_elementos_pozos()
 
         elementos = await self.page.query_selector_all("#insidethepopup_alerta .col-lg-2")
         if not elementos:
