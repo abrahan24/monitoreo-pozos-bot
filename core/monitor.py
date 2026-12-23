@@ -1,7 +1,9 @@
 import re
 import asyncio
+import logging
 
-from playwright.async_api import async_playwright
+from bs4 import BeautifulSoup
+from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeoutError
 from telegram.ext import Application
 
 from config import (
@@ -15,6 +17,8 @@ from config import (
     RESTART_BROWSER_INTERVAL,
 )
 from core.utils import ahora, ahora_dt, estado_caudal, extraer_ult_dato_min
+
+logger = logging.getLogger(__name__)
 
 
 class Monitor:
@@ -82,37 +86,66 @@ class Monitor:
             await self.login()
             self.inicio_browser = ahora_dt()
 
-            print("Navegador iniciado correctamente")
+            logger.info("Navegador iniciado correctamente (url=%s)", self.page.url)
 
     async def login(self):
         if not USERNAME or not PASSWORD:
             raise ValueError("Faltan variables de entorno LEM_USERNAME o LEM_PASSWORD.")
 
-        print("Iniciando sesión...")
+        logger.info("Iniciando sesión en %s...", LOGIN_URL)
         await self.page.goto(LOGIN_URL, timeout=60000)
 
         await self.page.fill("input[placeholder='Usuario']", USERNAME)
         await self.page.fill("input[placeholder='Contraseña']", PASSWORD)
         await self.page.click("#loading")
         await self.page.wait_for_timeout(5000)
+        logger.info("Login completado (url=%s)", self.page.url)
 
     async def obtener_datos(self) -> dict:
         await self.page.goto(PANEL_URL, timeout=60000)
-        await self.page.wait_for_timeout(5000)
+        try:
+            await self.page.wait_for_selector(
+                "#insidethepopup_alerta .col-lg-2",
+                timeout=15000,
+                state="attached",
+            )
+        except PlaywrightTimeoutError:
+            await self.page.wait_for_timeout(3000)
 
         if "login" in self.page.url.lower():
-            print("Sesión expirada. Reintentando login...")
+            logger.warning("Sesión expirada (url=%s). Reintentando login...", self.page.url)
             await self.login()
             await self.page.goto(PANEL_URL, timeout=60000)
-            await self.page.wait_for_timeout(5000)
+            try:
+                await self.page.wait_for_selector(
+                    "#insidethepopup_alerta .col-lg-2",
+                    timeout=15000,
+                    state="attached",
+                )
+            except PlaywrightTimeoutError:
+                await self.page.wait_for_timeout(3000)
 
         elementos = await self.page.query_selector_all("#insidethepopup_alerta .col-lg-2")
+        if not elementos:
+            contenedor = await self.page.query_selector("#insidethepopup_alerta")
+            titulo = await self.page.title()
+            logger.warning(
+                "Sin elementos de pozos en %s (title=%r, tiene_contenedor=%s)",
+                self.page.url,
+                titulo,
+                contenedor is not None,
+            )
+
         datos = {}
 
         for el in elementos:
-            texto = await el.inner_text()
+            texto = (await el.inner_text()).strip()
+            if not texto:
+                html = await el.inner_html()
+                texto = BeautifulSoup(html, "html.parser").get_text(" ", strip=True)
             info = self._parsear_bloque_pozo(texto)
-            datos[info["nombre"]] = info
+            if info["nombre"]:
+                datos[info["nombre"]] = info
 
         return datos
 
@@ -129,7 +162,7 @@ class Monitor:
         texto = re.sub(r"\s+", " ", texto).strip()
 
         fin_nombre = re.search(
-            r"(Nodo:|Caudal:|Altura Agua:|Vol total:|Ult\.\s*dato hace:|Ver aplicación)",
+            r"(ID\s*Nodo:|Nodo:|Caudal:|Altura Agua:|Vol total:|Ult\.\s*(?:dato|act\.?)\s*hace:|Ver aplicación)",
             texto,
             re.IGNORECASE,
         )
@@ -140,7 +173,7 @@ class Monitor:
 
         nombre = re.sub(r"^Pozo:\s*", "", nombre, flags=re.IGNORECASE)
 
-        nodo_match = re.search(r"Nodo:\s*(\d+)", texto, re.IGNORECASE)
+        nodo_match = re.search(r"(?:ID\s*)?Nodo:\s*(\d+)", texto, re.IGNORECASE)
         caudal_match = re.search(r"Caudal:\s*([-0-9.,]+)\s*L/s", texto, re.IGNORECASE)
         altura_match = re.search(r"Altura Agua:\s*([-0-9.,]+)\s*m", texto, re.IGNORECASE)
         vol_match = re.search(r"Vol total:\s*([-0-9.,]+)\s*m3", texto, re.IGNORECASE)
@@ -165,7 +198,7 @@ class Monitor:
                     parse_mode="HTML",
                 )
             except Exception as e:
-                print("Error Telegram:", e)
+                logger.exception("Error Telegram: %s", e)
 
     async def procesar_alertas(self, app: Application, info: dict, anterior):
         nombre = info["nombre"]
@@ -314,7 +347,7 @@ class Monitor:
         while True:
             try:
                 if self.inicio_browser and (ahora_dt() - self.inicio_browser).total_seconds() > RESTART_BROWSER_INTERVAL:
-                    print("Reinicio preventivo programado")
+                    logger.info("Reinicio preventivo programado")
                     await asyncio.sleep(2)
                     await self.iniciar()
                     await asyncio.sleep(CHECK_INTERVAL)
@@ -336,16 +369,16 @@ class Monitor:
                 await self.reporte_horario(app)
 
             except Exception as e:
-                print("Error en scraping:", e)
+                logger.exception("Error en scraping: %s", e)
                 self.fallos_consecutivos += 1
 
                 if self.fallos_consecutivos >= self.max_fallos:
-                    print("Reiniciando navegador por fallos consecutivos...")
+                    logger.warning("Reiniciando navegador por fallos consecutivos...")
                     await asyncio.sleep(10)
                     try:
                         await self.iniciar()
                     except Exception as reinicio_error:
-                        print("Error reiniciando navegador:", reinicio_error)
+                        logger.exception("Error reiniciando navegador: %s", reinicio_error)
                     self.fallos_consecutivos = 0
                 else:
                     await asyncio.sleep(30)

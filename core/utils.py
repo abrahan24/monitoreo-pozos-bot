@@ -18,7 +18,7 @@ def estado_caudal(valor: float):
     return "NORMAL", "🟢"
 
 def extraer_ult_dato_min(texto: str):
-    match = re.search(r"Ult\.\s*dato\s*hace:\s*(\d+)\s*min", texto, re.IGNORECASE)
+    match = re.search(r"Ult\.\s*(?:dato|act\.?)\s*hace:\s*(\d+)\s*min", texto, re.IGNORECASE)
     if match:
         return int(match.group(1))
     return None
