@@ -130,11 +130,20 @@ class Monitor:
         if not elementos:
             contenedor = await self.page.query_selector("#insidethepopup_alerta")
             titulo = await self.page.title()
+            html_len = len(await self.page.content())
+            try:
+                body_text = await self.page.inner_text("body")
+            except Exception:
+                body_text = ""
+            body_preview = re.sub(r"\s+", " ", body_text).strip()[:250]
             logger.warning(
-                "Sin elementos de pozos en %s (title=%r, tiene_contenedor=%s)",
+                "Sin elementos de pozos en %s (title=%r, tiene_contenedor=%s, html_len=%d, frames=%d, body=%r)",
                 self.page.url,
                 titulo,
                 contenedor is not None,
+                html_len,
+                len(self.page.frames),
+                body_preview,
             )
 
         datos = {}
